@@ -12,6 +12,7 @@ import SaleStats from '../components/SaleStats.vue'
 import SaleFilters from '../components/SaleFilters.vue'
 import EditSaleModal from '../components/EditSaleModal.vue'
 import PosReceiptModal from '../components/PosReceiptModal.vue'
+import { getSalePaymentSummary, getSaleReceiptPayments, SALES_CURRENCY_SYMBOL } from '../utils/salePaymentSummary.js'
 import { useToast } from '@/composables/useToast.js'
 
 const toast = useToast()
@@ -21,6 +22,7 @@ const showReceiptModal = ref(false)
 const selectedReceiptSale = ref(null)
 
 const openReceiptModal = (sale) => {
+  const { name } = getSalePaymentSummary(sale)
   selectedReceiptSale.value = {
     id: sale.id,
     total: Number(sale.total || sale.total_amount || 0),
@@ -34,11 +36,8 @@ const openReceiptModal = (sale) => {
     deliveryType: sale.delivery_type || '',
     deliveryAddress: sale.delivery_address || '',
     sellerName: sale.seller_name || 'Vendedor',
-    paymentMethodName: sale.payment_method_name || 'Efectivo',
-    paymentMethodsList: (sale.payments || []).map(payment => ({
-      name: payment.payment_method_name || 'Forma de Pago',
-      amount: Number(payment.amount || 0),
-    })),
+    paymentMethodName: name,
+    paymentMethodsList: getSaleReceiptPayments(sale),
     storeName: sale.store_name || 'TIENDA PRINCIPAL',
     date: new Date(sale.created_at).toLocaleString('es-PE', { dateStyle: 'medium', timeStyle: 'short' })
   }
@@ -52,6 +51,9 @@ const sellers = ref([])
 const stats = ref({ total_amount: 0.00, total_sales: 0 })
 
 const isSeller = computed(() => authStore.isSeller())
+const paymentSummaries = computed(() =>
+  new Map(saleStore.sales.map(sale => [sale.id, getSalePaymentSummary(sale)]))
+)
 
 const columns = computed(() => {
   const list = [
@@ -63,7 +65,7 @@ const columns = computed(() => {
   }
   list.push(
     { key: 'customer', label: 'Cliente', class: 'text-muted' },
-    { key: 'payment_method_name', label: 'Forma de Pago', class: 'fw-bold text-primary font-monospace' },
+    { key: 'payment_method_name', label: 'Forma de Pago' },
     { key: 'total_amount', label: 'Total', class: 'fw-black' }
   )
   if (authStore.isAdmin()) {
@@ -220,12 +222,17 @@ onMounted(async () => {
         </div>
       </template>
       <template #cell-payment_method_name="{ item }">
-        <span class="badge bg-light text-black border border-black fw-bold font-monospace fs-7">
-          💳 {{ item.payment_method_name || 'Efectivo' }}
-        </span>
+        <span class="fw-semibold">{{ paymentSummaries.get(item.id).name }}</span>
+        <ul v-if="paymentSummaries.get(item.id).breakdown.length" class="list-unstyled small mb-0 mt-1">
+          <li v-for="payment in paymentSummaries.get(item.id).breakdown" :key="payment.key" class="mb-1">
+            {{ payment.name }}:
+            <span v-if="payment.amount !== null" class="fw-semibold payment-amount">{{ SALES_CURRENCY_SYMBOL }} {{ payment.amount }}</span>
+            <span v-else class="text-muted">Monto no registrado</span>
+          </li>
+        </ul>
       </template>
       <template #cell-total_amount="{ item }">
-        <span class="text-success fw-bold">$ {{ Number(item.total_amount).toFixed(2) }}</span>
+        <span class="text-success fw-bold">{{ SALES_CURRENCY_SYMBOL }} {{ Number(item.total_amount).toFixed(2) }}</span>
       </template>
       <template #cell-commission_percentage="{ item }">
         {{ item.commission_percentage ? `${Number(item.commission_percentage)}%` : '0%' }}
@@ -276,3 +283,10 @@ onMounted(async () => {
     />
   </div>
 </template>
+
+<style scoped>
+.payment-amount {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+</style>

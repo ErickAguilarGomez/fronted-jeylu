@@ -48,3 +48,16 @@ test('size-only products continue merging repeated selections of the same size',
   assert.equal(cartStore.items[0].color, null)
   cartStore.clearCart()
 })
+
+test('the cart distinguishes SKUs that share size and color and merges legacy saved lines only by the same SKU', () => {
+  cartStore.clearCart()
+  const product = { id: 1, name: 'Zapato', sku: 'Z', price: 10 }
+  const a = { sku: 'Z-A', size: '36', color: 'blanco', stock: 3 }
+  const b = { ...a, sku: 'Z-B' }
+  cartStore.items = [{ id: '1-36-blanco', productId: 1, sku: a.sku, quantity: 1 }]
+  cartStore.addItem({ product, variant: b })
+  cartStore.addItem({ product, variant: a })
+  assert.deepEqual(cartStore.items.map(({ sku, quantity }) => [sku, quantity]), [['Z-A', 2], ['Z-B', 1]])
+  assert.notEqual(cartStore.items[0].id, cartStore.items[1].id)
+  cartStore.clearCart()
+})

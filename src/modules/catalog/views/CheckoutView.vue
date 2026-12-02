@@ -89,7 +89,8 @@ const processWhatsAppCheckout = () => {
   cartStore.items.forEach((item, index) => {
     const variantDetails = [
       item.size ? `Talle: ${item.size}` : null,
-      item.color ? `Color: ${item.color}` : null
+      item.color ? `Color: ${item.color}` : null,
+      item.sku ? `SKU: ${item.sku}` : null
     ].filter(Boolean)
     const variantStr = variantDetails.length ? ` (${variantDetails.join(' | ')})` : ''
     const itemTotal = (Number(item.price) * Number(item.quantity)).toFixed(2)
@@ -584,6 +585,7 @@ const processCardCheckout = async () => {
                     <div class="text-muted fs-8">
                       <span v-if="item.size" class="fw-semibold text-dark">Talle {{ item.size }} &bull; </span>
                       <span v-if="item.color" class="fw-semibold text-dark">Color {{ item.color }} &bull; </span>
+                      <span v-if="item.sku" class="fw-semibold text-dark">SKU: {{ item.sku }} &bull; </span>
                       Cant: {{ item.quantity }}
                     </div>
                   </div>

@@ -1,4 +1,5 @@
 <script setup>
+import { SALES_CURRENCY_SYMBOL } from '../utils/salePaymentSummary.js'
 import { ref, computed } from 'vue'
 
 const props = defineProps({
@@ -224,13 +225,13 @@ const handleClose = () => {
                 <div class="info-row border-0 mb-1">
                   <span>Forma de Pago:</span>
                   <strong v-if="!saleData?.paymentMethodsList || saleData.paymentMethodsList.length <= 1" class="text-end">
-                    {{ saleData?.paymentMethodName || 'Efectivo' }}
+                    {{ saleData?.paymentMethodName || 'Sin método registrado' }}
                   </strong>
                 </div>
                 <div v-if="saleData?.paymentMethodsList && saleData.paymentMethodsList.length > 1" class="payment-breakdown-list">
                   <div v-for="(pm, pIdx) in saleData.paymentMethodsList" :key="pIdx" class="payment-item-row">
                     <span class="payment-name">• {{ pm.name }}</span>
-                    <span class="payment-price">S/ {{ Number(pm.amount).toFixed(2) }}</span>
+                    <span class="payment-price">{{ pm.amount == null ? 'Monto no registrado' : `${SALES_CURRENCY_SYMBOL} ${Number(pm.amount).toFixed(2)}` }}</span>
                   </div>
                 </div>
               </div>
@@ -264,7 +265,7 @@ const handleClose = () => {
             <div class="receipt-totals">
               <div class="total-row main-total">
                 <span>TOTAL:</span>
-                <span>S/ {{ Number(saleData?.total || 0).toFixed(2) }}</span>
+                <span>{{ SALES_CURRENCY_SYMBOL }} {{ Number(saleData?.total || 0).toFixed(2) }}</span>
               </div>
             </div>
 

@@ -105,18 +105,21 @@ export const cartStore = reactive({
     const sku = variant?.sku || product.sku
     const sizeVal = size || variant?.size || null
     const colorVal = color || variant?.color || null
-    const itemId = colorVal
+    const itemId = JSON.stringify([String(product.id), sku])
+    const legacyId = colorVal
       ? `${product.id}-${sizeVal || 'base'}-${colorVal}`
       : `${product.id}-${sizeVal || 'base'}`
     const price = Number(product.price || 0)
     const stock = variant ? Number(variant.stock || 0) : Number(product.total_stock || product.stock || 99)
 
-    const existingIndex = this.items.findIndex(item => item.id === itemId)
+    const existingIndex = this.items.findIndex(item => item.sku === sku &&
+      (String(item.productId) === String(product.id) || item.id === itemId || item.id === legacyId))
 
     if (existingIndex > -1) {
       const existing = this.items[existingIndex]
       const newQty = existing.quantity + qty
       existing.quantity = stock > 0 ? Math.min(newQty, stock) : newQty
+      existing.stock = stock
     } else {
       this.items.push({
         id: itemId,

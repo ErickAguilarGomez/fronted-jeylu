@@ -2,11 +2,12 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import catalogService from '../services/catalogService.js'
+import storeService from '@/modules/stores/services/storeService.js'
 import { socialMediaStore } from '@/modules/settings/stores/socialMediaStore.js'
 import { cartStore } from '../stores/cartStore.js'
 import { useToast } from '@/composables/useToast.js'
 import ProductCard from '../components/ProductCard.vue'
-import { findProductVariant, getAvailableColors, getAvailableSizes } from '../utils/productVariants.js'
+import { getAvailableColors, getAvailableSizes, getMatchingProductVariants, getStockByStore } from '../utils/productVariants.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -16,10 +17,28 @@ const product = ref(null)
 const loading = ref(true)
 const error = ref(null)
 const productNotFound = ref(false)
+const publicStores = ref(null)
+const storeStockError = ref(false)
+let storeRequestId = 0
+
+const loadPublicStores = async () => {
+  const requestId = ++storeRequestId
+  storeStockError.value = false
+  try {
+    const res = await storeService.getPublicStores()
+    if (!res?.success || !Array.isArray(res.stores)) {
+      throw new Error('Invalid public stores response')
+    }
+    if (requestId === storeRequestId) publicStores.value = res.stores
+  } catch {
+    if (requestId === storeRequestId) storeStockError.value = true
+  }
+}
 
 const activeImage = ref('')
 const selectedSize = ref(null)
 const selectedColor = ref(null)
+const selectedSku = ref(null)
 const quantity = ref(1)
 
 const sizeLabel = computed(() => {
@@ -52,6 +71,7 @@ const syncQuantityToStock = () => {
 }
 
 const selectSize = (size) => {
+  selectedSku.value = null
   selectedSize.value = selectedSize.value === size ? null : size
   selectedColor.value = null
   const availableColors = getAvailableColors(product.value?.variants, selectedSize.value)
@@ -60,6 +80,7 @@ const selectSize = (size) => {
 }
 
 const selectColor = (color) => {
+  selectedSku.value = null
   selectedColor.value = selectedColor.value === color ? null : color
   syncQuantityToStock()
 }
@@ -82,11 +103,46 @@ const sizes = computed(() => {
   return getAvailableSizes(product.value.variants)
 })
 
-// Match the exact size/color combination instead of the first variant of a size.
-const selectedVariant = computed(() => {
-  if (!product.value || !product.value.variants) return null
-  return findProductVariant(product.value.variants, selectedSize.value, selectedColor.value)
+const matchingVariants = computed(() =>
+  getMatchingProductVariants(product.value?.variants, selectedSize.value, selectedColor.value)
+)
+
+const needsSkuSelection = computed(() => matchingVariants.value.length > 1)
+
+const selectedVariant = computed(() => needsSkuSelection.value
+  ? matchingVariants.value.find(variant => variant.sku === selectedSku.value) ?? null
+  : matchingVariants.value[0] ?? null
+)
+
+const canChooseQuantity = computed(() =>
+  Boolean(selectedVariant.value) || !product.value?.variants?.length
+)
+
+const storeAvailability = computed(() => {
+  const stores = publicStores.value ?? []
+  if (selectedVariant.value) return getStockByStore(stores, [selectedVariant.value])
+
+  return getStockByStore(stores, product.value?.variants, selectedSize.value, selectedColor.value)
 })
+
+const pickupNotice = computed(() => {
+  if (publicStores.value === null) return 'Disponibilidad de retiro por confirmar'
+  if (!storeAvailability.value.some(store => store.stock >= quantity.value)) {
+    return 'Sin stock para retiro en tiendas'
+  }
+  if (!selectedVariant.value) return needsSkuSelection.value
+    ? 'Selecciona un SKU para confirmar el retiro'
+    : 'Consulta el retiro según la variante'
+  return 'Retiro disponible en tiendas con stock'
+})
+
+const storeStockScope = computed(() =>
+  [
+    selectedSize.value && `${sizeLabel.value} ${selectedSize.value}`,
+    selectedColor.value && `Color: ${selectedColor.value}`,
+    needsSkuSelection.value && selectedSku.value && `SKU: ${selectedSku.value}`
+  ].filter(Boolean).join(' · ') || 'Todas las variantes'
+)
 
 // Dynamic stock calculation
 const currentStock = computed(() => {
@@ -101,6 +157,8 @@ const currentStock = computed(() => {
   }
   return Number(product.value?.stock || 0)
 })
+
+watch(currentStock, syncQuantityToStock)
 
 // Split price for Amazon format
 const priceParts = computed(() => {
@@ -118,6 +176,11 @@ const addToCart = (redirectToCheckout = false) => {
   }
   if (showColorSelector.value && !selectedColor.value) {
     toast.warning('Por favor selecciona un color antes de continuar.')
+    return
+  }
+
+  if (needsSkuSelection.value && !selectedVariant.value) {
+    toast.warning('Selecciona un SKU antes de continuar.')
     return
   }
 
@@ -167,11 +230,13 @@ const fetchRelatedProducts = async (categoryId) => {
 
 // Load product details
 const loadProduct = async (identifier, byId = false) => {
+  if (publicStores.value === null) loadPublicStores()
   loading.value = true
   error.value = null
   productNotFound.value = false
   selectedSize.value = null
   selectedColor.value = null
+  selectedSku.value = null
   quantity.value = 1
   
   try {
@@ -366,7 +431,7 @@ onMounted(async () => {
                   </div>
                 </div>
                 <div class="fs-8 text-secondary mt-1">
-                  Precios en moneda nacional. Retiro disponible en tiendas o pedidos vía WhatsApp.
+                  Precios en moneda nacional. Coordina tu pedido por WhatsApp.
                 </div>
               </div>
 
@@ -419,8 +484,18 @@ onMounted(async () => {
                 </div>
               </div>
 
+              <div v-if="needsSkuSelection" class="mb-4">
+                <label for="product-sku-choice" class="form-label fw-bold small">Seleccionar SKU</label>
+                <select id="product-sku-choice" v-model="selectedSku" class="form-select">
+                  <option :value="null" disabled>Elige una opción</option>
+                  <option v-for="variant in matchingVariants" :key="variant.sku" :value="variant.sku">
+                    {{ variant.sku }}{{ Number(variant.stock) > 0 ? '' : ' — Sin stock' }}
+                  </option>
+                </select>
+              </div>
+
               <!-- Quantity Selector -->
-              <div v-if="currentStock > 0" class="mb-4 d-flex align-items-center gap-3">
+              <div v-if="canChooseQuantity && currentStock > 0" class="mb-4 d-flex align-items-center gap-3">
                 <label class="fw-bold small text-dark m-0">Cantidad:</label>
                 <div class="d-inline-flex align-items-center border rounded bg-white">
                   <button 
@@ -458,7 +533,7 @@ onMounted(async () => {
                   <li><strong>Categoría:</strong> {{ product.category_name || 'General' }}</li>
                   <li><strong>Garantía:</strong> Compra garantizada en tiendas físicas JEILU.</li>
                   <li><strong>Atención:</strong> Asesoramiento y confirmación de talles vía WhatsApp.</li>
-                  <li v-if="product.store_address"><strong>Disponibilidad física:</strong> {{ product.store_address }}</li>
+                  <li v-if="product.store_address"><strong>Dirección de la tienda:</strong> {{ product.store_address }}</li>
                 </ul>
               </div>
 
@@ -503,9 +578,9 @@ onMounted(async () => {
 
               <!-- Shipping & Pickup Notice -->
               <div class="small mb-3">
-                <span class="text-primary fw-semibold">Retiro y Envío Disponible</span>
+                <span class="text-primary fw-semibold">{{ pickupNotice }}</span>
                 <div class="text-muted fs-8 mt-1">
-                  Coordinación directa de entrega o retiro por WhatsApp.
+                  Consulta las opciones de entrega por WhatsApp.
                 </div>
               </div>
 
@@ -540,6 +615,34 @@ onMounted(async () => {
                 </div>
               </div>
 
+              <section class="small mb-3" aria-labelledby="store-stock-heading">
+                <h2 id="store-stock-heading" class="fs-6 fw-bold mb-1">Stock por tienda</h2>
+                <div aria-live="polite">
+                  <p v-if="storeStockError" class="text-muted mb-0">
+                    No pudimos consultar las tiendas.
+                    <button type="button" class="btn btn-link btn-sm p-0" @click="loadPublicStores">Reintentar</button>
+                  </p>
+                  <p v-else-if="publicStores === null" class="text-muted mb-0">Consultando tiendas…</p>
+                  <p v-else-if="!storeAvailability.length" class="text-muted mb-0">No hay tiendas publicadas.</p>
+                  <template v-else>
+                    <p class="text-muted mb-1">{{ storeStockScope }}</p>
+                    <ul class="list-group list-group-flush">
+                      <li
+                        v-for="store in storeAvailability"
+                        :key="store.id"
+                        class="list-group-item d-flex justify-content-between align-items-baseline gap-2 px-0 py-1"
+                      >
+                        <span class="text-break">{{ store.name }}</span>
+                        <span v-if="store.stock > 0" class="text-success fw-semibold text-nowrap">
+                          {{ store.stock }} {{ store.stock === 1 ? 'unidad' : 'unidades' }}
+                        </span>
+                        <span v-else class="text-muted text-nowrap">Sin stock</span>
+                      </li>
+                    </ul>
+                  </template>
+                </div>
+              </section>
+
               <!-- Amazon Yellow Primary CTA: Agregar al Carrito -->
               <div class="mb-2">
                 <button 
@@ -552,6 +655,7 @@ onMounted(async () => {
                   <span v-if="currentStock === 0">Producto Agotado</span>
                   <span v-else-if="showSizeSelector && !selectedSize">Seleccionar {{ sizeLabel }}</span>
                   <span v-else-if="showColorSelector && !selectedColor">Seleccionar color</span>
+                  <span v-else-if="needsSkuSelection && !selectedVariant">Seleccionar SKU</span>
                   <span v-else>Agregar al Carrito</span>
                 </button>
               </div>
